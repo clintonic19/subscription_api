@@ -1,0 +1,56 @@
+import aj from "../utils/arcjet.js";
+
+export const arcjetMiddleware = async (req, res, next) => {
+    try {
+        // Bypass Arcjet checks in development
+        if (process.env.NODE_ENV === "development") {
+            return next();
+        }
+
+        const decision = await aj.protect(req, { requested: 1 });
+
+        if (decision.isDenied()) {
+            // Log detailed reason for debugging
+            console.warn("Arcjet denied request:", {
+                reason: decision.reason.type,
+                details: decision.reason.getDetails?.() || "No details"
+            });
+
+            if (decision.reason.isRateLimit()) {
+                return res.status(429).json({
+                    status: false,
+                    message: "Too Many Requests - Rate limit exceeded"
+                });
+            }
+
+            if (decision.reason.isBot()) {
+                return res.status(403).json({
+                    status: false,
+                    message: "Forbidden - Bot traffic detected",
+                    details: decision.reason.getDetails?.() || undefined
+                });
+            }
+
+            return res.status(403).json({
+                status: false,
+                message: "Access Denied by Arcjet"
+            });
+        }
+
+        // If allowed → continue
+        next();
+
+    } catch (error) {
+        console.error("Arcjet middleware error:", error.message);
+
+        res.status(500).json({
+            status: false,
+            message: "Arcjet Internal Server Error",
+            error: error.message
+        });
+
+        // Only call next if you want error handlers to run
+        // (avoid double response send)
+        // next(error); 
+    }
+};
